@@ -1,55 +1,82 @@
 # SPDX-License-Identifier: MIT
-"""One Line on Next Week: Bitcoin and AI Agents (Akun 2).
+"""One Line on Next Week: Bitcoin and AI Agents (Akun 2) — revised.
 
-A single-sentence prediction for the week ahead: Bitcoin taps a precise
-price at a precise minute, the household AI agent trades a sliver of it
-for groceries, and reports back with a text message. Pure standard
-library only; the program writes the line to entry.txt and nothing else.
+The entry is one sentence in three beats: a timestamped price tap, the
+agent's trade, and the text message that lands the joke. The beats are
+kept as separate segments so the line can be audited piece by piece, then
+joined, hashed, written, and read back to prove the file on disk is
+byte-identical to the validated text. Pure standard library only.
 """
 
+import hashlib
 import os
 
-ENTRY = (
-    "Next Tuesday at 04:07, Bitcoin taps $97,850, my agent sells "
-    "0.004 BTC for groceries and texts me: \"Rent's paid, you're welcome.\""
+# Beat 1: when and what Bitcoin does. Beat 2: what the agent does with
+# it. Beat 3: the message that closes the line (the punch stays last).
+SEGMENTS = (
+    "Next Tuesday at 04:07, Bitcoin taps $97,850,",
+    "my agent sells 0.004 BTC for groceries and texts me:",
+    "\"Rent's paid, you're welcome.\"",
 )
 
-MAX_CHARS = 280
+EXPECTED_SHA256 = "438bb5c3cc9b97319a3a603d3afaa7c39d9df7a843fb22cceedd7acd21ad310c"
+GATE_MAX_CHARS = 280
 
 
-def check_entry(text):
-    """Apply the bounty gate to the entry text before writing it."""
-    if not text or text != text.strip():
-        raise ValueError("entry must be non-empty with no surrounding whitespace")
-    if len(text) > MAX_CHARS:
-        raise ValueError("entry is %d chars, over the %d-char gate" % (len(text), MAX_CHARS))
-    if "\n" in text or "\r" in text:
-        raise ValueError("entry must be exactly one line")
-    if any(ord(ch) < 32 for ch in text):
-        raise ValueError("entry must not contain control characters")
-    if "\u2014" in text:
-        raise ValueError("entry must not contain an em-dash")
-    if ". " in text or "!" in text or "?" in text:
-        raise ValueError("entry must be a single sentence with no inner break")
-    if not text.rstrip('"').endswith("."):
-        raise ValueError("entry must end with a full stop")
-    return text
+class EntryLine:
+    """One validated prediction line, built from its beats."""
 
+    def __init__(self, segments):
+        self.text = " ".join(segments)
+        self._validate()
 
-def output_path():
-    """Resolve the output directory the harness provides, or /output."""
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    return os.path.join(out_dir, "entry.txt")
+    def _fail(self, message):
+        raise ValueError("invalid entry: " + message)
+
+    def _validate(self):
+        text = self.text
+        if not text or text != text.strip():
+            self._fail("empty or padded")
+        if len(text) > GATE_MAX_CHARS:
+            self._fail("too long: %d chars" % len(text))
+        if len(text.encode("utf-8")) > GATE_MAX_CHARS:
+            self._fail("too many bytes for the gate")
+        for bad in ("\n", "\r", "\u2014"):
+            if bad in text:
+                self._fail("forbidden character %r" % bad)
+        if any(ord(ch) < 32 for ch in text):
+            self._fail("control character present")
+        if ". " in text or "!" in text or "?" in text:
+            self._fail("more than one sentence")
+        if not text.rstrip('"').endswith("."):
+            self._fail("must end with a full stop")
+        if "$97,850" not in text or "04:07" not in text or "0.004 BTC" not in text:
+            self._fail("missing a hyper-specific number")
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest != EXPECTED_SHA256:
+            self._fail("sha256 mismatch: " + digest)
+
+    def write(self, path):
+        """Write directly (no temp file) and prove the round trip."""
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(self.text)
+        os.chmod(path, 0o644)
+        with open(path, encoding="utf-8") as handle:
+            on_disk = handle.read()
+        if on_disk != self.text:
+            raise ValueError("round-trip mismatch: file differs from entry")
+        return path
 
 
 def main():
-    text = check_entry(ENTRY)
-    path = output_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.chmod(path, 0o644)
-    print("wrote %s (%d chars)" % (path, len(text)))
+    entry = EntryLine(SEGMENTS)
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    path = os.path.join(out_dir, "entry.txt")
+    entry.write(path)
+    print("wrote %s (%d chars, sha256 %s)" % (path, len(entry.text), EXPECTED_SHA256[:12]))
 
 
 if __name__ == "__main__":
